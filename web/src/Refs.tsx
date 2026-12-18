@@ -17,8 +17,12 @@ const STATE_STYLE: Record<string, string> = {
  * PRs it opened decide what it's about; guessing from mentions kept labeling planning sessions
  * with whatever card came up.
  */
+// Cards lead, then PRs, then issues, everywhere a session's refs are listed.
+const KIND_ORDER: Record<Ref["kind"], number> = { card: 0, pr: 1, issue: 2 };
+
 export function focusRefs(s: Session): { own: Ref[]; mentioned: Ref[] } {
-  return { own: s.refs.filter((r) => r.source === "own"), mentioned: s.refs.filter((r) => r.source === "mention") };
+  const own = s.refs.filter((r) => r.source === "own").sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+  return { own, mentioned: s.refs.filter((r) => r.source === "mention") };
 }
 
 const SHIPPED = "text-[#b48cff] [text-shadow:0_0_4px_rgb(180_140_255/0.6)]";
@@ -176,53 +180,38 @@ function Pip({ r }: { r: Ref }) {
 }
 
 /**
- * A session's cards and PRs in a list row. One of each reads as before; a stack of PRs shows
- * its lead PR and a square per PR, and more cards add a count.
+ * A session's cards and PRs in a list row, always in one order: its card (and a count of any
+ * others), its PR with a square per PR, then issues.
  */
 export function RowRefs({ refs }: { refs: Ref[] }) {
-  if (isSimple(refs)) {
-    return (
-      <>
-        {refs.map((r, i) => (
-          <span key={`${r.tracker}:${r.repo ?? ""}:${r.id}`}>
-            {i === 0 ? " " : " · "}
-            <RefLink r={r} />
-          </span>
-        ))}
-      </>
-    );
-  }
   const cards = refs.filter((r) => r.kind === "card");
   const prs = refs.filter((r) => r.kind === "pr");
+  const issues = refs.filter((r) => r.kind === "issue");
   const card = cards.find((r) => r.current) ?? cards[0];
   const pr = prs.find((r) => r.current) ?? prs[0];
   const more = cards.filter((r) => r !== card);
+  const lead = [card, pr, ...issues].filter((r): r is Ref => !!r);
   return (
     <>
-      {card && (
-        <>
-          {" "}
-          <RefLink r={card} />
-        </>
-      )}
-      {more.length > 0 && (
-        <span className="text-code-dim" title={more.map((r) => `${refLabel(r)} ${r.state}: ${r.title}`).join("\n")}>
-          {" "}+{more.length} {more.length === 1 ? "card" : "cards"}
+      {lead.map((r, i) => (
+        <span key={`${r.tracker}:${r.repo ?? ""}:${r.id}`}>
+          {i === 0 ? " " : " · "}
+          <RefLink r={r} />
+          {r === card && more.length > 0 && (
+            <span className="text-code-dim" title={more.map((m) => `${refLabel(m)} ${m.state}: ${m.title}`).join("\n")}>
+              {" "}+{more.length} {more.length === 1 ? "card" : "cards"}
+            </span>
+          )}
+          {/* A square per PR, even a lone one: its state and CI at a glance. */}
+          {r === pr && (
+            <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle">
+              {stackOrder(prs).map((p) => (
+                <Pip key={`${p.repo ?? ""}:${p.id}`} r={p} />
+              ))}
+            </span>
+          )}
         </span>
-      )}
-      {pr && (
-        <>
-          {card ? " · " : " "}
-          <RefLink r={pr} />
-        </>
-      )}
-      {prs.length > 1 && (
-        <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle">
-          {stackOrder(prs).map((r) => (
-            <Pip key={`${r.repo ?? ""}:${r.id}`} r={r} />
-          ))}
-        </span>
-      )}
+      ))}
     </>
   );
 }
