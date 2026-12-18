@@ -1,4 +1,4 @@
-import { type CSSProperties, Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, Fragment, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Behavior, Effort, OperatorState, PendingDecision, PermissionUpdate, Session, SessionStatus } from "../../server/types.ts";
 import { setFavicon } from "./favicon.ts";
@@ -6,7 +6,8 @@ import { dissolve, Score, SettingsPanel, useFun, useSettings } from "./Fun.tsx";
 import { HudBottom, HudLeftRail, HudMeters, HudScore } from "./Hud.tsx";
 import { Radar } from "./Radar.tsx";
 import { MatrixRain } from "./MatrixRain.tsx";
-import { closedOutcome, focusRefs, RefLink, RefList, sessionMatches, sessionName } from "./Refs.tsx";
+import { FromLine, KinContext, type KinApi, KinNote, KinStyle, Lineage } from "./Kin.tsx";
+import { closedOutcome, focusRefs, RowRefs, sessionMatches, sessionName, WorkList } from "./Refs.tsx";
 import { PauseMenu, untilLabel } from "./Pause.tsx";
 import { TermButton } from "./TermButton.tsx";
 import { KeyHint, OPERATOR_INPUT, useKeys } from "./keys.tsx";
@@ -19,14 +20,15 @@ import { ago, effortOf, type Sort, SortControl, type SortCtx, sortRows, useSort 
 // Six meanings only: amber = needs the user, red = failing, cyan = waiting on the world (CI, deploy),
 // bright green = running, dark green = idle, outline = closed.
 const NEEDS_YOU = "bg-needs text-black [text-shadow:none] pulse";
-const STATUS_STYLE: Record<SessionStatus, { label: string; block: string; next: string }> = {
-  waiting: { label: "NEEDS YOU", block: NEEDS_YOU, next: "Answer it" },
-  done: { label: "YOUR MOVE", block: NEEDS_YOU, next: "Read + reply" },
-  failing: { label: "FAILING", block: "bg-fail text-black [text-shadow:none]", next: "Check on it" },
-  working: { label: "WORKING", block: "bg-working text-black [text-shadow:none]", next: "Let it run" },
-  blocked: { label: "WAITING ON", block: "bg-blocked text-black [text-shadow:none]", next: "-" },
-  idle: { label: "IDLE", block: "bg-code-dark text-code-dim", next: "-" },
-  closed: { label: "CLOSED", block: "border border-code-dim text-code-dim", next: "-" },
+// `bar` is the status in rich rows: a stripe down the row's edge and the word in its color.
+const STATUS_STYLE: Record<SessionStatus, { label: string; block: string; bar: string; next: string }> = {
+  waiting: { label: "NEEDS YOU", block: NEEDS_YOU, bar: "border-needs bg-needs/10 text-needs", next: "Answer it" },
+  done: { label: "YOUR MOVE", block: NEEDS_YOU, bar: "border-needs bg-needs/10 text-needs", next: "Read + reply" },
+  failing: { label: "FAILING", block: "bg-fail text-black [text-shadow:none]", bar: "border-fail bg-fail/10 text-fail", next: "Check on it" },
+  working: { label: "WORKING", block: "bg-working text-black [text-shadow:none]", bar: "border-working bg-working/10 text-working", next: "Let it run" },
+  blocked: { label: "WAITING ON", block: "bg-blocked text-black [text-shadow:none]", bar: "border-blocked bg-blocked/10 text-blocked", next: "-" },
+  idle: { label: "IDLE", block: "bg-code-dark text-code-dim", bar: "border-code-dark text-code-dim", next: "-" },
+  closed: { label: "CLOSED", block: "border border-code-dim text-code-dim", bar: "border-code-dim text-code-dim", next: "-" },
 };
 
 const GROUPS: { key: string; title: string; statuses: SessionStatus[]; color: string }[] = [
@@ -545,9 +547,11 @@ function repoName(s: Session) {
   return s.repo ?? s.project;
 }
 
-function SessionRow({ s, now, leaving, onOpen }: { s: Session; now: number; leaving: string | undefined; onOpen: () => void }) {
+function SessionRow({ s, now, rich, leaving, onOpen }: { s: Session; now: number; rich: boolean; leaving: string | undefined; onOpen: () => void }) {
   const style = STATUS_STYLE[s.status];
+  const kin = useContext(KinContext);
   const { own: refs } = focusRefs(s);
+  const worktrees = s.worktrees.length;
   const outcome = s.status === "closed" ? closedOutcome(s) : null;
   const next =
     outcome?.text ??
@@ -561,29 +565,50 @@ function SessionRow({ s, now, leaving, onOpen }: { s: Session; now: number; leav
       data-row={s.id}
       onClick={onOpen}
       onKeyDown={(e) => e.key === "Enter" && onOpen()}
+      onPointerEnter={() => kin.hover(s.id)}
+      onPointerLeave={() => kin.hover(null)}
       style={vt(`s-${s.id}`)}
-      className="hud-line group relative grid w-full cursor-pointer grid-cols-[5.5rem_1fr_2.5rem] items-stretch text-left text-xs leading-tight hover:bg-code-dark/50 md:grid-cols-[5.5rem_15rem_1fr_14rem_2.5rem]"
+      className={`hud-line group relative grid w-full cursor-pointer grid-cols-[5.5rem_1fr_2.5rem] items-stretch text-left text-xs leading-tight hover:bg-code-dark/50 md:grid-cols-[5.5rem_15rem_1fr_14rem_2.5rem] ${rich ? "py-0.5" : ""}`}
     >
       {/* Paused: its real status, minus the pulse, since you've put it off. */}
-      <div data-st={s.status} className={`px-1.5 py-0.5 font-bold ${s.paused ? style.block.replace("pulse", "opacity-60") : style.block}`}>{style.label}</div>
-      <div className="min-w-0 truncate px-1.5 py-0.5" title={`${s.cwd}${s.branch ? ` (${s.branch})` : ""}`}>
-        <span className="hud-name font-bold">{repoName(s)}</span>
-        {refs.length > 0 ? (
-          <span className="text-white">
-            {refs.map((r, i) => (
-              <span key={`${r.tracker}:${r.id}`}>
-                {i === 0 ? " " : " · "}
-                <RefLink r={r} />
-              </span>
-            ))}
-          </span>
-        ) : (
-          s.branch && <span className="text-code-dim"> {s.branch}</span>
+      <div
+        data-st={s.status}
+        className={`px-1.5 py-0.5 font-bold ${rich ? `border-l-[3px] ${style.bar} ${s.paused ? "opacity-60" : ""}` : s.paused ? style.block.replace("pulse", "opacity-60") : style.block}`}
+      >
+        {style.label}
+      </div>
+      <div className="min-w-0 px-1.5 py-0.5" title={`${s.cwd}${s.branch ? ` (${s.branch})` : ""}`}>
+        <div className="truncate">
+          <span className="hud-name font-bold">{repoName(s)}</span>
+          <Lineage s={s} />
+          {refs.length > 0 ? (
+            <span className="text-white">
+              <RowRefs refs={refs} />
+            </span>
+          ) : (
+            s.branch && <span className="text-code-dim"> {s.branch}</span>
+          )}
+        </div>
+        {rich && refs.length > 0 && (s.branch || worktrees > 1) && (
+          <div className="truncate text-code-dim">
+            {s.branch}
+            {worktrees > 1 && <span> · {worktrees} worktrees</span>}
+          </div>
         )}
       </div>
-      <div className="hidden min-w-0 truncate px-1.5 py-0.5 md:block" title={[sessionName(s), s.topic && `now: ${s.topic}`].filter(Boolean).join("\n") || undefined}>
-        {sessionName(s) ?? "-"}
-        {s.topic && <span className="text-code-dim"> · now: {s.topic}</span>}
+      <div className="hidden min-w-0 px-1.5 py-0.5 md:block" title={[sessionName(s), s.topic && `now: ${s.topic}`].filter(Boolean).join("\n") || undefined}>
+        <div className="truncate">
+          {!rich && <KinNote s={s} />}
+          {sessionName(s) ?? "-"}
+          {!rich && s.topic && <span className="text-code-dim"> · now: {s.topic}</span>}
+        </div>
+        {rich && (s.topic || s.related.length > 0) && (
+          <div className="truncate text-code-dim">
+            <KinNote s={s} long />
+            {s.related.length > 0 && s.topic && " · "}
+            {s.topic && `now: ${s.topic}`}
+          </div>
+        )}
       </div>
       <div
         className={`hidden truncate px-1.5 py-0.5 font-bold uppercase md:block ${s.status === "blocked" ? "text-blocked [text-shadow:0_0_4px_rgb(0_229_255/0.6)]" : (outcome?.cls ?? "")}`}
@@ -591,7 +616,7 @@ function SessionRow({ s, now, leaving, onOpen }: { s: Session; now: number; leav
       >
         {next}
       </div>
-      <div className="px-1.5 py-0.5 text-right text-code-dim">{ago(s.lastActivity, now)}</div>
+      <div className="px-1.5 py-0.5 text-right tabular-nums text-code-dim">{ago(s.lastActivity, now)}</div>
       {/* Over the row's right end on hover, so the grid keeps its columns. */}
       <div className="absolute right-12 top-0 hidden group-hover:block">
         <TermButton s={s} />
@@ -799,6 +824,7 @@ function NeedsYouCard({
 }) {
   const action = nextStep(s);
   const focus = focusRefs(s);
+  const kin = useContext(KinContext);
   return (
     <div style={vt(`s-${s.id}`)} className="flex gap-2">
       {cell}
@@ -807,6 +833,8 @@ function NeedsYouCard({
         data-row={s.id}
         onClick={onOpen}
         onKeyDown={(e) => e.key === "Enter" && onOpen()}
+        onPointerEnter={() => kin.hover(s.id)}
+        onPointerLeave={() => kin.hover(null)}
         className="glow-needs relative flex min-w-0 flex-1 cursor-pointer border border-needs bg-black/85 hover:bg-code-dark/30"
       >
         <div className="pulse w-2 shrink-0 bg-needs" />
@@ -824,7 +852,13 @@ function NeedsYouCard({
               <TermButton s={s} />
             </span>
           </div>
-          <RefList refs={focus.own} className="mt-1" />
+          <FromLine s={s} />
+          {s.related.some((r) => r.kind !== "started-by") && (
+            <div className="mt-0.5 truncate text-xs">
+              <KinNote s={s} long only="others" />
+            </div>
+          )}
+          <WorkList refs={focus.own} worktrees={s.worktrees} className="mt-1" />
           {pending.length > 0 ? (
             // Its approvals and questions are the next step, answerable right here.
             <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -874,10 +908,12 @@ function SessionTable({
   onOpen,
   sort,
   ctx,
+  rich,
 }: {
   name: string;
   sessions: Session[];
   now: number;
+  rich: boolean;
   leaving: Map<string, string>;
   onOpen: (id: string) => void;
   sort: Sort;
@@ -889,8 +925,8 @@ function SessionTable({
   return (
     <div className="grid grid-cols-[6rem_1fr] gap-x-2 sm:grid-cols-[7rem_1fr]">
       <div style={{ ...vt(`t-${name}`), gridColumn: 2, gridRow: `1 / span ${n + 1}` }} className={`hud-table-box ${BORDER} glow bg-black/85`} />
-      {/* The cockpit's inventory headers. Row 1 has no height in other themes. */}
-      <div style={{ gridColumn: 2, gridRow: 1 }} className="hud-only mx-px grid-cols-[5.5rem_1fr_2.5rem] md:grid-cols-[5.5rem_15rem_1fr_14rem_2.5rem]">
+      {/* Column headers: the cockpit's inventory labels, small and dim in Matrix. */}
+      <div style={{ gridColumn: 2, gridRow: 1 }} className="hud-only deck-head mx-px grid-cols-[5.5rem_1fr_2.5rem] md:grid-cols-[5.5rem_15rem_1fr_14rem_2.5rem]">
         <span className="px-1.5">Status</span>
         <span className="px-1.5">Repo</span>
         <span className="hidden px-1.5 md:block">Task</span>
@@ -910,9 +946,9 @@ function SessionTable({
             </div>
             <div
               style={{ gridColumn: 2, gridRow: i + 2 }}
-              className={`mx-px min-w-0 ${i === 0 ? "mt-px" : "border-t border-code-dark"} ${i === n - 1 ? "mb-px" : ""}`}
+              className={`deck-cell mx-px min-w-0 ${i % 2 ? "deck-zebra" : ""} ${i === 0 ? "" : "border-t border-code-dark"} ${i === n - 1 ? "mb-px" : ""}`}
             >
-              <SessionRow s={s} now={now} leaving={leaving.get(s.id)} onOpen={() => onOpen(s.id)} />
+              <SessionRow s={s} now={now} rich={rich} leaving={leaving.get(s.id)} onOpen={() => onOpen(s.id)} />
             </div>
           </Fragment>
         );
@@ -968,6 +1004,8 @@ export function App() {
   // The filter narrows what's listed; the tab icon, counts and lone approvals still see everyone.
   const { all, operators, everyone, sessions, pending, approvals, allGroups, pausedCount } = sortState(state, query);
   const openSession = all.find((s) => s.id === openId);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const kinApi = useMemo<KinApi>(() => ({ byId: new Map(all.map((s) => [s.id, s])), open: openRow, hover: setHoverId }), [all, openRow]);
   // No animation behind the panel: the snapshots would draw over it.
   const answered = useMemo(() => withSent(state, sent), [state, sent]);
   const { shown, leaving } = useCalmState(answered, listRef, !openId);
@@ -1008,6 +1046,7 @@ export function App() {
     header: deckHeader,
     modalOpen: settingsOpen,
     onSettings: () => setSettingsOpen(true),
+    onDensity: () => void changeSetting("richRows", !settings.richRows),
   });
 
   const operatorStrip = (
@@ -1035,6 +1074,7 @@ export function App() {
   );
 
   return (
+    <KinContext.Provider value={kinApi}>
     <main className={hud ? "hud-deck" : "mx-auto max-w-6xl px-4 pb-4"}>
       {settings.rain && !hud && <MatrixRain calm={fun.calm} burst={fun.burst} />}
       {hud && fun.burst > 0 && settings.shipped && <div key={fun.burst} className="hud-burst" aria-hidden="true" />}
@@ -1165,7 +1205,7 @@ export function App() {
                   ))}
                 </div>
               ) : (
-                <SessionTable name={g.key} sessions={sorted(g.rows)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} />
+                <SessionTable name={g.key} sessions={sorted(g.rows)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} rich={settings.richRows} />
               )}
             </section>
           ))}
@@ -1189,7 +1229,7 @@ export function App() {
               <span className="mr-2 inline-block h-2.5 w-2.5 border border-code-dim align-middle" />
               Paused [{list.paused.length}]
             </h2>
-            {folds.isOpen("paused") && <SessionTable name="paused" sessions={sorted(list.paused)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} />}
+            {folds.isOpen("paused") && <SessionTable name="paused" sessions={sorted(list.paused)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} rich={settings.richRows} />}
           </section>
         )}
 
@@ -1204,7 +1244,7 @@ export function App() {
               <span className="mr-2 inline-block h-2.5 w-2.5 bg-code-dark align-middle" />
               Idle [{list.idle.length}]
             </h2>
-            {folds.isOpen("idle") && <SessionTable name="idle" sessions={sorted(list.idle)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} />}
+            {folds.isOpen("idle") && <SessionTable name="idle" sessions={sorted(list.idle)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} rich={settings.richRows} />}
           </section>
         )}
 
@@ -1219,7 +1259,7 @@ export function App() {
               <span className="mr-2 inline-block h-2.5 w-2.5 border border-code-dim align-middle" />
               Closed, last 24h [{list.closed.length}]
             </h2>
-            {folds.isOpen("closed") && <SessionTable name="closed" sessions={sorted(list.closed)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} />}
+            {folds.isOpen("closed") && <SessionTable name="closed" sessions={sorted(list.closed)} now={now} leaving={leaving} onOpen={openRow} sort={sort} ctx={ctx} rich={settings.richRows} />}
           </section>
         )}
       </div>
@@ -1255,6 +1295,8 @@ export function App() {
         )}
       </div>
       {keys.overlay}
+      <KinStyle id={hoverId ?? openId ?? keys.selected} />
     </main>
+    </KinContext.Provider>
   );
 }

@@ -8,6 +8,7 @@ runs the others. Hono server on 127.0.0.1:4477, React + Tailwind v4 web app (Mat
 - `server/index.ts` - HTTP API, hook endpoints, nudge loop
 - `server/sessions.ts` - reads `~/.claude/projects/*/*.jsonl` transcripts into `Session`s
 - `server/refs.ts` - card/issue/PR refs for a session, one adapter per tracker (Shortcut, GitHub)
+- `server/related.ts` - ties sessions together: who made whose branch, and sessions on the same card
 - `server/next-action.ts` - what a session needs from the user
 - `server/reply.ts` - types into a session's iTerm tab or tmux pane, `closeSession` (`/exit` + close it)
 - `server/pauses.ts` - paused sessions and the `until` parser
@@ -18,6 +19,7 @@ runs the others. Hono server on 127.0.0.1:4477, React + Tailwind v4 web app (Mat
   worktree and its branch, its scratch folder) and running the picked items after `/exit`
 - `web/src/` - `App.tsx` (list + operator strip), `SessionDetail.tsx` (panel), `Refs.tsx`, `Fun.tsx` (settings panel, banners, score)
 - `web/src/Radar.tsx` - the zoomable staleness radar, in both themes
+- `web/src/Kin.tsx` - linked sessions: "from X" on rows, the panel list, the outline on linked rows
 - `web/src/Hud.tsx` - the Cyber HUD theme's instruments (`theme` in settings); its panel art and layout are at the end of `index.css`
 - `bin/operator-hook` - the Claude Code hook; posts each event to the server
 - `bin/sop` - the operator's CLI (`ls`, `feed`, `say`, `end`, `pause`, `unpause`, `start`, `operator`)

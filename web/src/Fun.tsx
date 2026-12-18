@@ -24,6 +24,7 @@ const SETTING_ROWS: { key: Exclude<keyof Settings, "theme">; label: string; deta
   { key: "dissolve", label: "Dissolve", detail: "a row falls apart into glyphs when you answer it" },
   { key: "points", label: "Points", detail: "the score in the header, and +N as you earn it" },
   { key: "radar", label: "Radar", detail: "how long since each session did anything, by the operator" },
+  { key: "richRows", label: "Rich rows", detail: "two lines per session: branch and what it's doing now. d flips it" },
 ];
 
 /** The saved settings, from settings.json. The defaults until they've loaded. */
@@ -87,6 +88,12 @@ const HUD_ABOUT: Record<string, { icon: string; what: string; on: string; off: s
     what: "What a row does as you answer it.",
     on: "It falls apart into glyphs.",
     off: "It just moves.",
+  },
+  richRows: {
+    icon: "M1 2h14v5H1zM1 9h14v5H1zM3 4v1h7V4zM3 11v1h5v-1z",
+    what: "How much each inventory line says.",
+    on: "Two lines a session: its branch and what it's doing now.",
+    off: "One dense line a session.",
   },
   points: {
     icon: "M7 1h2v4h5v2h-1v1h-1v1h-1v2h1v3h-2v-1H9v-1H7v1H6v1H4v-3h1V9H4V8H3V7H2V5h5z",

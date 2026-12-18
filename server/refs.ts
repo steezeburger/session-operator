@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
-import type { Ref, RefLinks } from "./types.ts";
+import type { Place } from "./sessions.ts";
+import type { Ci, Ref, RefLinks, Worktree } from "./types.ts";
 
 const run = promisify(execFile);
 
@@ -68,6 +69,7 @@ const shortcut: Tracker = {
       kind: "card",
       label: `sc-${id}`,
       source: "own",
+      current: false,
       mentions: 0,
       id,
       title: s.name,
@@ -97,6 +99,7 @@ function githubRef(i: GhIssue): Ref {
     kind: pr ? "pr" : "issue",
     label: pr ? `PR #${i.number}` : `#${i.number}`,
     source: "own",
+    current: false,
     mentions: 0,
     id: i.number,
     title: i.title,
@@ -119,6 +122,57 @@ const github: Tracker = {
 };
 
 const TRACKERS = [shortcut, github];
+
+// A PR with its branches and checks. The issues endpoint has neither.
+const PR_FIELDS = "number,title,url,state,isDraft,mergedAt,baseRefName,headRefName,statusCheckRollup";
+
+interface GhPr {
+  number: number;
+  title: string;
+  url: string;
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  baseRefName: string;
+  headRefName: string;
+  statusCheckRollup?: { status?: string; conclusion?: string; state?: string }[];
+}
+
+const FAILED = new Set(["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
+
+function ciOf(checks: GhPr["statusCheckRollup"]): Ci | undefined {
+  if (!checks?.length) return undefined;
+  // A check run has status and conclusion; a commit status only has state.
+  if (checks.some((c) => FAILED.has(c.conclusion ?? "") || FAILED.has(c.state ?? ""))) return "failing";
+  if (checks.some((c) => (c.status && c.status !== "COMPLETED") || c.state === "PENDING" || c.state === "EXPECTED")) return "pending";
+  return "passing";
+}
+
+function prRef(p: GhPr): Ref {
+  const state = p.state === "MERGED" ? "merged" : p.state === "CLOSED" ? "closed" : p.isDraft ? "draft" : "open";
+  return {
+    tracker: "github",
+    kind: "pr",
+    label: `PR #${p.number}`,
+    source: "own",
+    current: false,
+    mentions: 0,
+    id: p.number,
+    title: p.title,
+    url: p.url,
+    state,
+    base: p.baseRefName,
+    head: p.headRefName,
+    ci: state === "open" || state === "draft" ? ciOf(p.statusCheckRollup) : undefined,
+  };
+}
+
+async function loadPr(repo: string, id: number): Promise<Ref | null> {
+  const { stdout } = await run("gh", ["pr", "view", String(id), "-R", repo, "--json", PR_FIELDS], { timeout: 15_000 });
+  return prRef(JSON.parse(stdout) as GhPr);
+}
+
+// A merged or closed PR won't change; an open one is checked often for its CI.
+const prTtl = (r: Ref) => (r.state === "merged" || r.state === "closed" ? 30 * 60 * 1000 : github.ttl);
 
 // The workspace slug in Shortcut's app URLs, fetched once.
 let slugPromise: Promise<string | null> | null = null;
@@ -169,6 +223,66 @@ interface Cached<T> {
   at: number;
   value: T | null;
   ttl: number;
+}
+
+const roots = new Map<string, Promise<string>>();
+
+/**
+ * The worktree a folder is in, so a session that cd'd into packages/core still reads as one
+ * checkout. A folder that's gone is cut back to its .worktrees/<name>.
+ */
+function worktreeRoot(cwd: string): Promise<string> {
+  let root = roots.get(cwd);
+  if (!root) {
+    root = (async () => {
+      const cut = cwd.match(/^(.*?\/(?:\.claude\/)?\.?worktrees\/[^/]+)/)?.[1];
+      if (!existsSync(cwd)) return cut ?? cwd;
+      try {
+        const { stdout } = await run("git", ["-C", cwd, "rev-parse", "--show-toplevel"]);
+        return stdout.trim() || cwd;
+      } catch {
+        return cut ?? cwd;
+      }
+    })();
+    roots.set(cwd, root);
+  }
+  return root;
+}
+
+/** One place per checkout and branch, folders inside a checkout folded into it. Oldest first. */
+async function checkouts(places: Place[]): Promise<Place[]> {
+  const out = new Map<string, Place>();
+  for (const p of places) {
+    const cwd = await worktreeRoot(p.cwd);
+    const k = `${cwd}\0${p.branch ?? ""}`;
+    out.delete(k);
+    out.set(k, { cwd, branch: p.branch });
+  }
+  return [...out.values()];
+}
+
+/** The worktrees a session worked in, the current one last. */
+export async function worktreesFor(cwd: string, places: Place[]): Promise<Worktree[]> {
+  const here = await worktreeRoot(cwd);
+  const byPath = new Map<string, Place>();
+  // A folder with no branch is outside git (~/code), or a checkout it only passed through.
+  for (const p of (await checkouts(places)).filter((p) => p.branch || p.cwd === here)) {
+    byPath.delete(p.cwd);
+    byPath.set(p.cwd, p);
+  }
+  if (!byPath.has(here)) byPath.set(here, { cwd: here, branch: null });
+  const current = byPath.get(here)!;
+  byPath.delete(here);
+  byPath.set(here, current);
+  return Promise.all(
+    [...byPath.values()].map(async (p) => ({
+      path: p.cwd,
+      repo: await repoName(p.cwd),
+      branch: p.branch,
+      current: p.cwd === here,
+      gone: !existsSync(p.cwd),
+    })),
+  );
 }
 
 const cache = new Map<string, Cached<Ref>>();
@@ -237,13 +351,19 @@ function fresh<T>(c: Cached<T> | undefined): c is Cached<T> {
 }
 
 // Fire-and-forget fill; the next state build picks the result up.
-function fill<T>(store: Map<string, Cached<T>>, key: string, ttl: number, load: () => Promise<T | null>, onReady: () => void) {
+function fill<T>(
+  store: Map<string, Cached<T>>,
+  key: string,
+  ttl: number | ((value: T) => number),
+  load: () => Promise<T | null>,
+  onReady: () => void,
+) {
   if (fresh(store.get(key)) || inflight.has(key)) return;
   inflight.add(key);
   load()
     .catch(() => null)
     .then((value) => {
-      store.set(key, { at: Date.now(), value, ttl: value ? ttl : MISS_TTL_MS });
+      store.set(key, { at: Date.now(), value, ttl: value ? (typeof ttl === "function" ? ttl(value) : ttl) : MISS_TTL_MS });
       inflight.delete(key);
       onReady();
     });
@@ -279,41 +399,67 @@ export async function mergedInto(cwd: string, branch: string | null, onReady: ()
 }
 
 async function loadBranchPr(repo: string, branch: string): Promise<Ref | null> {
-  const { stdout } = await run("gh", ["pr", "list", "-R", repo, "--head", branch, "--state", "all", "--limit", "1", "--json", "number"], {
+  const { stdout } = await run("gh", ["pr", "list", "-R", repo, "--head", branch, "--state", "all", "--limit", "1", "--json", PR_FIELDS], {
     timeout: 15_000,
   });
-  const [p] = JSON.parse(stdout) as { number: number }[];
-  return p ? github.load(p.number, repo) : null;
+  const [p] = JSON.parse(stdout) as GhPr[];
+  return p ? prRef(p) : null;
 }
 
+const MAIN = new Set(["main", "master", "HEAD"]);
+const BRANCHES_LOOKED_UP = 8;
+
 /**
- * Cards, issues and PRs a session is about: the branch's own first, then the ones Claude
- * named most. Lookups run in the background; returns what's cached now.
+ * Cards, issues and PRs a session is about: the cards and PRs of every branch it worked on and
+ * the PRs it opened, then the ones Claude named most. Lookups run in the background; returns
+ * what's cached now.
  */
 export async function refsFor(
   cwd: string,
   branch: string | null,
+  places: Place[],
+  createdPrs: string[],
   counts: Map<string, number>,
   onReady: () => void,
 ): Promise<Ref[]> {
   const repo = await githubRepo(cwd);
   const out: Ref[] = [];
   const seen = new Set<string>();
-  const add = (r: Ref | null | undefined, source: Ref["source"]) => {
-    const k = r && `${r.tracker}:${r.id}`;
+  const add = (r: Ref | null | undefined, source: Ref["source"], from: string | null = repo) => {
+    const k = r && `${r.tracker}:${r.tracker === "github" ? `${from}#` : ""}${r.id}`;
     if (!r || !k || seen.has(k)) return;
     seen.add(k);
-    out.push({ ...r, source, mentions: counts.get(k) ?? 0 });
+    const foreign = r.tracker === "github" && from !== repo && from ? from : undefined;
+    out.push({ ...r, source, repo: foreign, mentions: foreign ? 0 : (counts.get(`${r.tracker}:${r.id}`) ?? 0) });
   };
 
-  // The branch's PR is looked up by head ref, not by a number in its name.
-  if (repo && branch && branch !== "main" && branch !== "master" && branch !== "HEAD") {
-    const key = `branch:${repo}#${branch}`;
-    fill(cache, key, github.ttl, () => loadBranchPr(repo, branch), onReady);
-    add(cache.get(key)?.value, "own");
+  // Newest branch first, so the one it's on now leads. Each branch's PR is looked up by head ref.
+  const worked = (await checkouts(places)).filter((p) => p.branch && !MAIN.has(p.branch)).reverse();
+  if (branch && !MAIN.has(branch) && !worked.some((p) => p.branch === branch)) worked.unshift({ cwd, branch });
+  const branches: { repo: string | null; branch: string }[] = [];
+  for (const p of worked) {
+    const r = await githubRepo(p.cwd);
+    if (!branches.some((b) => b.repo === r && b.branch === p.branch)) branches.push({ repo: r, branch: p.branch! });
   }
+  for (const b of branches.slice(0, BRANCHES_LOOKED_UP)) {
+    if (!b.repo) continue;
+    const key = `branch:${b.repo}#${b.branch}`;
+    fill(cache, key, prTtl, () => loadBranchPr(b.repo!, b.branch), onReady);
+    add(cache.get(key)?.value, "own", b.repo);
+  }
+  // PRs it opened, whichever branch it was on (a stack opens several from one session).
+  for (const url of createdPrs) {
+    const m = url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
+    if (!m) continue;
+    const r = m[1]!;
+    const n = m[2]!;
+    const key = `pr:${r}#${n}`;
+    fill(cache, key, prTtl, () => loadPr(r, Number(n)), onReady);
+    add(cache.get(key)?.value, "own", r);
+  }
+  const branchCards = new Set(branches.flatMap((b) => shortcut.fromBranch(b.branch)));
   for (const t of TRACKERS) {
-    const own = new Set(t.fromBranch(branch ?? ""));
+    const own = t === shortcut ? branchCards : new Set<number>();
     for (const id of new Set([...own, ...top(counts, t.name, 4)])) {
       const key = t.key(id, repo);
       if (!key) continue;
@@ -322,6 +468,9 @@ export async function refsFor(
       add(cache.get(k)?.value, own.has(id) ? "own" : "mention");
     }
   }
-  // The session's own card and PR lead; mentions follow.
-  return out.sort((a, b) => Number(a.source === "mention") - Number(b.source === "mention"));
+  const now = new Set(branch ? shortcut.fromBranch(branch) : []);
+  for (const r of out) r.current = r.kind === "pr" ? !!branch && r.head === branch : r.kind === "card" && now.has(r.id);
+  // What it's on now leads, then the rest of its own work; mentions follow.
+  const rank = (r: Ref) => (r.source === "mention" ? 2 : r.current ? 0 : 1);
+  return out.sort((a, b) => rank(a) - rank(b));
 }

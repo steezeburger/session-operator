@@ -12,10 +12,15 @@ export function KeyHint({ k }: { k?: string }) {
   return k ? <span className="kh">[{k}]</span> : <span className="kh kh-n" />;
 }
 
+// Vim's keys. In the list they move the highlight; in an open panel they scroll its chat, and
+// J/K step to the next session.
 const KEYMAP: [string, string][] = [
-  ["j / ↓", "next row (next session, with its panel open)"],
-  ["k / ↑", "previous row"],
-  ["g / G", "first / last row"],
+  ["j / k", "next / previous row; in a panel, scroll the chat"],
+  ["↓ / ↑", "same as j / k"],
+  ["J / K", "next / previous session, panel open or not"],
+  ["gg / G", "first / last row; in a panel, top / bottom of the chat"],
+  ["ctrl-d / ctrl-u", "half a page down / up"],
+  ["ctrl-f / ctrl-b", "a page down / up"],
   ["enter", "open the row's panel (again to type), or fold a section"],
   ["h / l", "fold the row's section / unfold it"],
   ["i", "type a reply to the row or panel"],
@@ -27,6 +32,7 @@ const KEYMAP: [string, string][] = [
   ["esc", "leave the input; again to close the panel"],
   ["?", "this list"],
   [",", "settings"],
+  ["d", "rich or compact rows"],
 ];
 
 function CheatSheet({ onClose }: { onClose: () => void }) {
@@ -113,6 +119,7 @@ export function useKeys({
   header,
   modalOpen,
   onSettings,
+  onDensity,
 }: {
   openId: string | null;
   /** Opened by key, so the panel leaves the cursor out of its reply box and j/k keep working. */
@@ -123,11 +130,14 @@ export function useKeys({
   /** The settings panel is up, and takes the keys itself. */
   modalOpen: boolean;
   onSettings: () => void;
+  onDensity: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   // Where the highlight was, so a row that drops out of the list hands it to its neighbour.
   const lastIndex = useRef(0);
+  // When g was pressed, so a second g within the window makes gg.
+  const lastG = useRef(0);
 
   // A click on a row highlights it too, so keys pick up where the mouse left off.
   useEffect(() => {
@@ -142,7 +152,9 @@ export function useKeys({
   useEffect(() => {
     // Capture, so it runs before the panel's own Escape handler.
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || modalOpen || document.querySelector("[data-modal]")) return;
+      // Ctrl only for vim's paging keys; the browser keeps the rest.
+      const paging = e.ctrlKey && /^[dufb]$/.test(e.key);
+      if (e.metaKey || (e.ctrlKey && !paging) || e.altKey || e.isComposing || modalOpen || document.querySelector("[data-modal]")) return;
       const target = e.target as Element | null;
       const typing = target?.closest?.("input, textarea, select, [contenteditable]");
 
@@ -197,17 +209,51 @@ export function useKeys({
         el.click();
       };
 
+      // The open panel's chat, which j/k and the paging keys scroll instead of moving rows.
+      const chat = openId ? scope?.querySelector<HTMLElement>("[data-scroll]") : null;
+      const scroll = (by: number) => {
+        e.preventDefault();
+        chat?.scrollBy({ top: by });
+      };
+      // Its row gone from the list, the highlight goes to the one now in its place.
+      const next = () => go(at >= 0 ? at + 1 : selected ? lastIndex.current : 0);
+      const prev = () => go(at >= 0 ? at - 1 : selected ? lastIndex.current - 1 : 0);
+
+      if (paging) {
+        const page = chat ? chat.clientHeight : window.innerHeight;
+        const by = (e.key === "d" || e.key === "u" ? page / 2 : page * 0.9) * (e.key === "d" || e.key === "f" ? 1 : -1);
+        if (chat) return scroll(by);
+        // In the list, the highlight moves as many rows as the page would.
+        const rowH = list[at]?.getBoundingClientRect().height || 24;
+        const rowsBy = Math.max(1, Math.round(Math.abs(by) / rowH)) * Math.sign(by);
+        return go(at >= 0 ? at + rowsBy : 0);
+      }
+
+      if (e.key !== "g") lastG.current = 0;
       switch (e.key) {
         case "j":
         case "ArrowDown":
-          // Its row gone from the list, the highlight goes to the one now in its place.
-          return go(at >= 0 ? at + 1 : selected ? lastIndex.current : 0);
+          return chat ? scroll(60) : next();
         case "k":
         case "ArrowUp":
-          return go(at >= 0 ? at - 1 : selected ? lastIndex.current - 1 : 0);
-        case "g":
+          return chat ? scroll(-60) : prev();
+        case "J":
+          return next();
+        case "K":
+          return prev();
+        case "g": {
+          e.preventDefault();
+          const double = Date.now() - lastG.current < 600;
+          lastG.current = double ? 0 : Date.now();
+          if (!double) return;
+          if (chat) return chat.scrollTo({ top: 0 });
           return go(0);
+        }
         case "G":
+          if (chat) {
+            e.preventDefault();
+            return chat.scrollTo({ top: chat.scrollHeight });
+          }
           return go(list.length - 1);
         case "Enter":
           // A focused button or link handles its own Enter.
@@ -256,6 +302,10 @@ export function useKeys({
           e.preventDefault();
           onSettings();
           return;
+        case "d":
+          e.preventDefault();
+          onDensity();
+          return;
         case "y":
         case "n":
           return press(scope?.querySelector<HTMLElement>(`[data-key="${e.key}"]`));
@@ -264,7 +314,7 @@ export function useKeys({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [openId, open, isSession, selected, help, filterBox, header, modalOpen, onSettings]);
+  }, [openId, open, isSession, selected, help, filterBox, header, modalOpen, onSettings, onDensity]);
 
   // The highlighted row (or the open panel) shows its key hints.
   const scope = openId ? "[data-panel]" : selected ? `[data-row="${CSS.escape(selected)}"]` : null;
@@ -275,5 +325,5 @@ export function useKeys({
     </style>
   );
   const sheet = help ? <CheatSheet onClose={() => setHelp(false)} /> : null;
-  return { overlay: <>{style}{sheet}</>, showHelp: () => setHelp(true) };
+  return { overlay: <>{style}{sheet}</>, showHelp: () => setHelp(true), selected };
 }

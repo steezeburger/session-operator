@@ -3,7 +3,8 @@ import type { CleanupItem, CleanupResult, FeedItem, Session } from "../../server
 import { HudEndWindow } from "./Hud.tsx";
 import { PauseMenu, unpauseSession, untilLabel } from "./Pause.tsx";
 import { WithPaths } from "./Paths.tsx";
-import { closedOutcome, focusRefs, RefList, sessionName } from "./Refs.tsx";
+import { FromLine, LinkedSessions } from "./Kin.tsx";
+import { closedOutcome, focusRefs, RefList, sessionName, WorkList } from "./Refs.tsx";
 import { imageFiles, ReplyBox } from "./ReplyBox.tsx";
 import { TermButton } from "./TermButton.tsx";
 
@@ -397,7 +398,9 @@ export function SessionDetail({
                 {session.id.slice(0, 8)}
                 {session.customTitle && session.title && session.customTitle !== session.title ? ` · started as "${session.title}"` : ""}
               </div>
-              <RefList refs={focus.own} className="my-1" />
+              <FromLine s={session} />
+              <WorkList refs={focus.own} worktrees={session.worktrees} className="my-1" />
+              <LinkedSessions s={session} />
               {focus.mentioned.length > 0 && (
                 <details className="my-1 text-code-dim">
                   <summary className="cursor-pointer">
@@ -415,7 +418,7 @@ export function SessionDetail({
         </header>
 
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <div ref={scroller} onScroll={onScroll} className="flex-1 space-y-2 overflow-y-auto p-2 text-sm">
+          <div ref={scroller} data-scroll onScroll={onScroll} className="flex-1 space-y-2 overflow-y-auto p-2 text-sm">
             {missing && <p className="text-code-dim">transcript not found</p>}
             {feed && total > feed.length && (
               <button

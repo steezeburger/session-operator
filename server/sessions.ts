@@ -124,31 +124,120 @@ interface History {
   prompts: string[];
   /** The first record's time, so when the session started. */
   startedAt: string | null;
+  /** Every folder and branch it ran in, least recently seen first. */
+  places: Place[];
+  /** PRs a `gh pr create` it ran printed, as their URLs. */
+  createdPrs: string[];
+  /** `gh pr create` calls still waiting on their result. */
+  creating: string[];
+  /** Branches it made for other work: `git worktree add -b <branch>`, `sop start --worktree <branch>`. */
+  spawned: string[];
 }
+
+/** One folder and branch a session's records were in. */
+export interface Place {
+  cwd: string;
+  branch: string | null;
+}
+
+const PLACES_KEPT = 30;
+const PR_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+function placeKey(p: Place) {
+  return `${p.cwd}\0${p.branch ?? ""}`;
+}
+
+// The ids of Bash calls that open a PR.
+function prCreates(r: TranscriptRecord): string[] {
+  const content = r.message?.content;
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b): b is { type: string; id: string; name: string; input?: { command?: string } } => b?.type === "tool_use" && b.name === "Bash")
+    .filter((b) => /\bgh\s+pr\s+create\b/.test(b.input?.command ?? ""))
+    .map((b) => b.id);
+}
+
+// PR URLs in the results of the given tool calls.
+function resultUrls(r: TranscriptRecord, ids: Set<string>): { id: string; urls: string[] }[] {
+  const content = r.message?.content;
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b) => b?.type === "tool_result" && ids.has(b.tool_use_id))
+    .map((b) => ({ id: b.tool_use_id as string, urls: JSON.stringify(b.content ?? "").match(PR_URL_RE) ?? [] }));
+}
+
+// Branches a Bash call makes for a worktree.
+function spawnedBranches(r: TranscriptRecord): string[] {
+  const content = r.message?.content;
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b): b is { type: string; name: string; input?: { command?: string } } => b?.type === "tool_use" && b.name === "Bash")
+    .flatMap((b) => [
+      ...(b.input?.command ?? "").matchAll(/\bgit\b[^\n;&|]*?\bworktree\s+add\b[^\n;&|]*?\s-[bB]\s+['"]?([\w./-]+)/g),
+      ...(b.input?.command ?? "").matchAll(/\bsop\s+start\b[^\n;&|]*?--worktree\s+['"]?([\w./-]+)/g),
+    ])
+    .map((m) => m[1]!);
+}
+
+/** Where each session ran, which PRs it opened and which branches it made, from its whole transcript. */
+export const sessionPlaces = new Map<string, { places: Place[]; createdPrs: string[]; spawned: string[] }>();
+
 const histories = new Map<string, History>();
 async function history(path: string, size: number): Promise<History> {
   let h = histories.get(path);
-  if (!h || size < h.offset) h = { offset: 0, title: null, prompts: [], startedAt: null };
+  if (!h || size < h.offset) h = { offset: 0, title: null, prompts: [], startedAt: null, places: [], createdPrs: [], creating: [], spawned: [] };
   if (size > h.offset) {
     const text = await readFrom(path, h.offset, size);
     const end = text.lastIndexOf("\n") + 1;
     const prompts = [...h.prompts];
     let title = h.title;
     let startedAt = h.startedAt;
+    const places = new Map(h.places.map((p) => [placeKey(p), p]));
+    const created = new Set(h.createdPrs);
+    const creating = new Set(h.creating);
+    const spawned = new Set(h.spawned);
     for (const line of text.slice(0, end).split("\n")) {
       startedAt ??= line.match(/"timestamp":"([^"]+)"/)?.[1] ?? null;
-      // Skip the parse for everything that can't be a rename or something you typed.
-      if (!line.includes('"custom-title"') && !line.includes('"queued_command"') && !line.includes('"type":"user"')) continue;
+      const cwd = line.match(/"cwd":"((?:[^"\\]|\\.)+)"/)?.[1];
+      if (cwd) {
+        const branch = line.match(/"gitBranch":"([^"]+)"/)?.[1];
+        // Once a session removes its own worktree, git reports HEAD: that's no branch.
+        const p = { cwd: JSON.parse(`"${cwd}"`) as string, branch: branch && branch !== "HEAD" ? branch : null };
+        const k = placeKey(p);
+        places.delete(k);
+        places.set(k, p);
+      }
+      const opensPr = line.includes("gh pr create");
+      const makesBranch = line.includes("worktree add") || line.includes("--worktree");
+      // Skip the parse for everything that can't be a rename, something you typed, or a PR opening.
+      if (!opensPr && !makesBranch && !line.includes('"custom-title"') && !line.includes('"queued_command"') && !line.includes('"type":"user"')) continue;
       try {
         const r = JSON.parse(line) as TranscriptRecord;
         if (r.type === "custom-title" && r.customTitle) title = r.customTitle;
         const typed = !r.isSidechain && typedPrompt(r);
         if (typed) prompts.push(clip(typed, 100) ?? "");
+        if (opensPr && r.type === "assistant") for (const id of prCreates(r)) creating.add(id);
+        if (makesBranch && r.type === "assistant") for (const b of spawnedBranches(r)) spawned.add(b);
+        if (creating.size > 0 && r.type === "user") {
+          for (const { id, urls } of resultUrls(r, creating)) {
+            creating.delete(id);
+            for (const u of urls) created.add(u);
+          }
+        }
       } catch {
         // half-written line
       }
     }
-    h = { offset: h.offset + Buffer.byteLength(text.slice(0, end)), title, prompts: prompts.slice(-PROMPTS_KEPT), startedAt };
+    h = {
+      offset: h.offset + Buffer.byteLength(text.slice(0, end)),
+      title,
+      prompts: prompts.slice(-PROMPTS_KEPT),
+      startedAt,
+      places: [...places.values()].slice(-PLACES_KEPT),
+      createdPrs: [...created],
+      creating: [...creating],
+      spawned: [...spawned],
+    };
   }
   histories.set(path, h);
   return h;
@@ -246,6 +335,8 @@ export function parseTranscript(id: string, text: string, mtime: Date): Session 
     terminal: null,
     blockedOn: null,
     refs: [],
+    worktrees: [],
+    related: [],
     refLinks: { shortcut: null, github: null },
     mergedInto: null,
     status,
@@ -291,6 +382,7 @@ export async function scanSessions(): Promise<Session[]> {
           session.customTitle = clip(h.title ?? undefined, 80) ?? session.customTitle;
           if (h.prompts.length > session.recentPrompts.length) session.recentPrompts = h.prompts;
           session.startedAt = h.startedAt;
+          sessionPlaces.set(session.id, { places: h.places, createdPrs: h.createdPrs, spawned: h.spawned });
           sessions.push(session);
         }
       } catch {

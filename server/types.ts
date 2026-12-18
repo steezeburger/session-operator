@@ -39,6 +39,10 @@ export interface Session {
   blockedOn: string | null;
   /** Shortcut cards and PRs this session is about, with their titles. */
   refs: Ref[];
+  /** Every worktree it worked in, the one it's in now last. Empty until looked up. */
+  worktrees: Worktree[];
+  /** Sessions this one is tied to: the one that made its branch, the ones it made branches for, or ones on the same card. */
+  related: Related[];
   /** URL prefixes a card or issue number is appended to, so any mention can link out. */
   refLinks: RefLinks;
   /** The main branch, when the session's branch went into it as a local merge commit (no PR). Closed sessions only. */
@@ -74,6 +78,31 @@ export interface RefLinks {
   github: string | null;
 }
 
+/**
+ * How another session is tied to this one. "started-by": that session made the branch this one
+ * works on (git worktree add -b, sop start --worktree). "started": the other way round.
+ * "same-card": both work on a card, and neither started the other.
+ */
+export interface Related {
+  id: string;
+  kind: "started-by" | "started" | "same-card";
+}
+
+/** A checkout a session worked in: a worktree, or the repo's main checkout. */
+export interface Worktree {
+  path: string;
+  /** Named after its main checkout, like Session.repo. */
+  repo: string | null;
+  /** The last branch it was on there. */
+  branch: string | null;
+  /** The session is in it now. */
+  current: boolean;
+  /** Gone from disk, usually cleaned up. */
+  gone: boolean;
+}
+
+export type Ci = "passing" | "failing" | "pending";
+
 export interface Ref {
   tracker: "shortcut" | "github";
   kind: "card" | "issue" | "pr";
@@ -84,8 +113,17 @@ export interface Ref {
   url: string;
   /** card: its Shortcut workflow state, lowercased (build, test, released). issue: open | closed. pr: open | draft | merged | closed. */
   state: string;
-  /** "own": the session's branch card/PR. "mention": named in its messages. */
+  /** "own": a card or PR of a branch it worked on, or a PR it opened. "mention": named in its messages. */
   source: "own" | "mention";
+  /** Belongs to the branch the session is on now. */
+  current: boolean;
+  /** GitHub "owner/name", when it isn't the session's own repo. */
+  repo?: string;
+  /** PRs: the branch it merges into, and its own. Orders a stack of PRs. */
+  base?: string;
+  head?: string;
+  /** PRs: how its checks are doing. Absent when it has none or it's a mention. */
+  ci?: Ci;
   /** How many times Claude named it in the session (recent transcript). */
   mentions: number;
 }
@@ -142,9 +180,20 @@ export interface Settings {
   points: boolean;
   /** The radar beside the operator in Matrix. The cockpit always has its own. */
   radar: boolean;
+  /** Session rows on two lines: branch and what it's doing now under the name. Off: one dense line. */
+  richRows: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { theme: "matrix", rain: true, allClear: true, shipped: true, dissolve: true, points: true, radar: true };
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "matrix",
+  rain: true,
+  allClear: true,
+  shipped: true,
+  dissolve: true,
+  points: true,
+  radar: true,
+  richRows: false,
+};
 
 export type PointKind = "answered" | "approved" | "shipped";
 
