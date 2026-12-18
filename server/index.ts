@@ -14,11 +14,12 @@ import { stateFile } from "./config.ts";
 import { nextActionFor } from "./next-action.ts";
 import { awardAnswer, awardApproval, awardQuestion, noteShipped, pointsSummary } from "./points.ts";
 import { getSettings, saveSettings } from "./settings.ts";
-import { mergedInto, refLinks, refsFor, repoName } from "./refs.ts";
+import { mergedInto, refLinks, refsFor, repoName, worktreesFor } from "./refs.ts";
+import { linkSessions } from "./related.ts";
 import { cleanupPlan, runCleanup, sessionTree } from "./cleanup.ts";
 import { parseUntil, pause, pauseOf, unpause } from "./pauses.ts";
 import { closeSession, focusSession, liveSessions, sendReply, terminalKinds } from "./reply.ts";
-import { fullReplies, mentionCounts, PROJECTS_DIR, readFeed, scanSessions, toolResolvedSince } from "./sessions.ts";
+import { fullReplies, mentionCounts, PROJECTS_DIR, sessionPlaces, readFeed, scanSessions, toolResolvedSince } from "./sessions.ts";
 import type { Behavior, OperatorState, PendingDecision, PermissionUpdate, Session, SessionStatus } from "./types.ts";
 
 const PORT = Number(process.env.OPERATOR_PORT ?? 4477);
@@ -227,6 +228,8 @@ async function buildState(): Promise<OperatorState> {
         terminal: null,
         blockedOn: null,
         refs: [],
+        worktrees: [],
+        related: [],
         refLinks: { shortcut: null, github: null },
         mergedInto: null,
         status: hs.status,
@@ -316,11 +319,16 @@ async function buildState(): Promise<OperatorState> {
     [...byId.values()].map(async (s) => {
       s.refLinks = await refLinks(s.cwd);
       s.repo = await repoName(s.cwd);
-      if (s.status === "idle" || s.role === "operator") return;
-      s.refs = await refsFor(s.cwd, s.branch, mentionCounts.get(s.id) ?? new Map(), changed);
+      const { places = [], createdPrs = [] } = sessionPlaces.get(s.id) ?? {};
+      s.worktrees = await worktreesFor(s.cwd, places);
+      // Idle ones too: a parent that went quiet still names the card its children came from.
+      if (s.role === "operator") return;
+      s.refs = await refsFor(s.cwd, s.branch, places, createdPrs, mentionCounts.get(s.id) ?? new Map(), changed);
       if (s.status === "closed") s.mergedInto = await mergedInto(s.cwd, s.branch, changed);
     }),
   );
+
+  linkSessions([...byId.values()]);
 
   await dropStale();
   const pendingList = [...pending.values()]
