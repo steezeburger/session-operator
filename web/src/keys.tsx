@@ -19,6 +19,7 @@ const KEYMAP: [string, string][] = [
   ["↓ / ↑", "same as j / k"],
   ["J / K", "next / previous session, panel open or not"],
   ["gg / G", "first / last row; in a panel, top / bottom of the chat"],
+  ["[[ / ]]", "in a panel, your previous / next message"],
   ["ctrl-d / ctrl-u", "half a page down / up"],
   ["ctrl-f / ctrl-b", "a page down / up"],
   ["enter", "open the row's panel (again to type), or fold a section"],
@@ -138,6 +139,8 @@ export function useKeys({
   const lastIndex = useRef(0);
   // When g was pressed, so a second g within the window makes gg.
   const lastG = useRef(0);
+  // The same for [[ and ]]: which bracket, and when.
+  const lastBracket = useRef({ key: "", at: 0 });
 
   // A click on a row highlights it too, so keys pick up where the mouse left off.
   useEffect(() => {
@@ -230,6 +233,7 @@ export function useKeys({
       }
 
       if (e.key !== "g") lastG.current = 0;
+      if (e.key !== "[" && e.key !== "]") lastBracket.current.at = 0;
       switch (e.key) {
         case "j":
         case "ArrowDown":
@@ -237,6 +241,21 @@ export function useKeys({
         case "k":
         case "ArrowUp":
           return chat ? scroll(-60) : prev();
+        case "[":
+        case "]": {
+          if (!chat) return;
+          e.preventDefault();
+          const was = lastBracket.current;
+          const double = was.key === e.key && Date.now() - was.at < 600;
+          lastBracket.current = { key: e.key, at: double ? 0 : Date.now() };
+          if (!double) return;
+          // Your own messages, by where they sit relative to the top of the chat's view.
+          const top = chat.getBoundingClientRect().top;
+          const mine = [...chat.querySelectorAll<HTMLElement>("[data-mine]")].map((el) => el.getBoundingClientRect().top - top);
+          const to = e.key === "]" ? mine.find((y) => y > 8) : mine.filter((y) => y < -8).pop();
+          if (to !== undefined) chat.scrollBy({ top: to - 4 });
+          return;
+        }
         case "J":
           return next();
         case "K":

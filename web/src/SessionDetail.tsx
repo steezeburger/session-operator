@@ -440,7 +440,7 @@ export function SessionDetail({
               // reads in chunks and your own words are the landmarks when scrolling back.
               const turn = item.kind === "user" && n > 0;
               return (
-                  <div key={`${item.at}-${i}`} className={turn ? "!mt-6 border-t border-code-dark pt-4" : ""}>
+                  <div key={`${item.at}-${i}`} data-mine={item.kind === "user" || undefined} className={turn ? "!mt-6 border-t border-code-dark pt-4" : ""}>
                   <div className={`border-l-2 pl-2 ${k.cls}`}>
                     <div className={`text-[10px] uppercase tracking-widest ${k.labelCls}`}>
                       {k.label} {time(item.at)}
