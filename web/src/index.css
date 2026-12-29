@@ -250,6 +250,73 @@ body::after {
 [data-theme="matrix"] .deck-zebra {
   background: rgb(0 59 0 / 0.18);
 }
+/* Markdown tables in Claude's text. A header with a rule under it, roomy cells, every other
+   row shaded, the first column brighter since it usually names the row. */
+.md-table {
+  --t-head: #fff;
+  --t-key: #d8ffe0;
+  --t-rule: var(--color-code-dim);
+  --t-line: var(--color-code-dark);
+  --t-band: rgb(0 59 0 / 0.28);
+  --t-hover: rgb(0 59 0 / 0.6);
+  border-collapse: collapse;
+  white-space: normal;
+  font-size: 0.92em;
+  line-height: 1.35;
+}
+.md-table th {
+  padding: 3px 12px 4px;
+  border-bottom: 1px solid var(--t-rule);
+  color: var(--t-head);
+  font-weight: bold;
+  white-space: nowrap;
+}
+.md-table td {
+  padding: 3px 12px;
+  border-top: 1px solid var(--t-line);
+  vertical-align: top;
+}
+.md-table th:first-child,
+.md-table td:first-child {
+  padding-left: 6px;
+}
+.md-table td:first-child {
+  color: var(--t-key);
+}
+.md-table tbody tr:nth-child(even) {
+  background: var(--t-band);
+}
+.md-table tbody tr:hover {
+  background: var(--t-hover);
+}
+.md-table .md-code {
+  padding: 0 3px;
+  background: var(--t-line);
+  color: var(--t-head);
+  white-space: nowrap;
+}
+.md-table-toggle {
+  border: 1px solid var(--color-code-dim);
+  background: #000;
+  color: var(--color-code-dim);
+}
+.md-table-toggle:hover {
+  color: var(--color-code);
+}
+[data-theme="hud"] .md-table {
+  --t-head: #f0a818;
+  --t-key: #fff;
+  --t-rule: #8a4fc0;
+  --t-line: #3a2058;
+  --t-band: rgb(90 52 128 / 0.22);
+  --t-hover: rgb(74 32 104 / 0.7);
+}
+[data-theme="hud"] .md-table-toggle {
+  border-color: #8a4fc0;
+  background: #120820;
+  color: #b98ae6;
+}
+
 /* The PR squares in a row keep their color on the row's hover. */
 .pip {
   vertical-align: middle;
