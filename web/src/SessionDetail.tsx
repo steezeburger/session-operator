@@ -4,6 +4,7 @@ import { HudEndWindow } from "./Hud.tsx";
 import { PauseMenu, unpauseSession, untilLabel } from "./Pause.tsx";
 import { WithPaths } from "./Paths.tsx";
 import { FromLine, LinkedSessions } from "./Kin.tsx";
+import { WithTables } from "./MdTable.tsx";
 import { closedOutcome, focusRefs, RefList, sessionName, WorkList } from "./Refs.tsx";
 import { imageFiles, ReplyBox } from "./ReplyBox.tsx";
 import { TermButton } from "./TermButton.tsx";
@@ -91,7 +92,7 @@ function FoldBlock({ item, session }: { item: FeedItem; session: Session }) {
       </button>
       {open && item.body && (
         <div className="mt-1 whitespace-pre-wrap break-words">
-          <Linkified text={item.body} session={session} />
+          <WithTables text={item.body} render={(t) => <Linkified text={t} session={session} />} />
         </div>
       )}
     </div>
@@ -445,7 +446,7 @@ export function SessionDetail({
                       {k.label} {time(item.at)}
                     </div>
                     <div className="whitespace-pre-wrap break-words">
-                      <Linkified text={item.text} session={session} />
+                      <WithTables text={item.text} render={(t) => <Linkified text={t} session={session} />} />
                     </div>
                   </div>
                   </div>
