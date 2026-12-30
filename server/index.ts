@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -658,21 +658,24 @@ app.post("/api/uploads", async (c) => {
 
 // A file path clicked in Claude's text, opened with its default app. Relative paths resolve
 // against the session's folder. Anything that could run code (an app, a script, an
-// executable) is only revealed in Finder, so a click never launches something.
+// executable) is only revealed in Finder, so a click never launches something. Symlinks are
+// resolved first, so a harmless name can't point at one of those. A file no app claims
+// (.jsonl, .env) is revealed too.
 const RUNNABLE_EXT = /\.(app|command|tool|terminal|sh|zsh|bash|scpt|applescript|workflow|action|pkg|mpkg|dmg|jar|py|rb|pl|exe|bin|webloc|inetloc|fileloc|shortcut)$/i;
 
 app.post("/api/open", async (c) => {
   const { path, cwd } = (await c.req.json()) as { path?: unknown; cwd?: unknown };
   if (typeof path !== "string" || !path.trim()) return c.json({ error: "no path" }, 400);
   const expanded = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
-  const full = isAbsolute(expanded) ? expanded : typeof cwd === "string" && isAbsolute(cwd) ? resolve(cwd, expanded) : null;
-  if (!full) return c.json({ error: "relative path with no session folder" }, 400);
-  const info = await stat(full).catch(() => null);
-  if (!info) return c.json({ error: "not found" }, 404);
+  const asked = isAbsolute(expanded) ? expanded : typeof cwd === "string" && isAbsolute(cwd) ? resolve(cwd, expanded) : null;
+  if (!asked) return c.json({ error: "relative path with no session folder" }, 400);
+  const full = await realpath(asked).catch(() => null);
+  const info = full && (await stat(full).catch(() => null));
+  if (!full || !info) return c.json({ error: "not found" }, 404);
   const runnable = RUNNABLE_EXT.test(full) || (info.isFile() && (info.mode & 0o111) !== 0) || (info.isDirectory() && extname(full) !== "");
-  const args = runnable ? ["-R", full] : [full];
-  const ok = await new Promise<boolean>((done) => execFile("open", args, (err) => done(!err)));
-  return ok ? c.json({ ok: true, revealed: runnable }) : c.json({ error: "open failed" }, 500);
+  const run = (args: string[]) => new Promise<boolean>((done) => execFile("open", args, (err) => done(!err)));
+  if (!runnable && (await run([full]))) return c.json({ ok: true, revealed: false });
+  return (await run(["-R", full])) ? c.json({ ok: true, revealed: true }) : c.json({ error: "open failed" }, 500);
 });
 
 // What ending this session could clean up, for the checklist behind "end session".
