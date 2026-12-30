@@ -4,16 +4,17 @@ import { HudEndWindow } from "./Hud.tsx";
 import { PauseMenu, unpauseSession, untilLabel } from "./Pause.tsx";
 import { WithPaths } from "./Paths.tsx";
 import { FromLine, LinkedSessions } from "./Kin.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { WithTables } from "./MdTable.tsx";
 import { closedOutcome, focusRefs, RefList, sessionName, WorkList } from "./Refs.tsx";
 import { imageFiles, ReplyBox } from "./ReplyBox.tsx";
 import { TermButton } from "./TermButton.tsx";
 
-// Three voices, all Matrix: you in white on a faint panel, Claude in full glowing green on
-// black, and its tool calls folded into dark-green log blocks with the tool names inverted.
+// Three voices, all Matrix: you in white on a faint panel, Claude in soft unlit green behind a
+// bright green edge (its colors are the --md-* ones in index.css), and its tool calls folded into dark-green log blocks with the tool names inverted.
 const KIND_STYLE: Record<FeedItem["kind"], { label: string; cls: string; labelCls: string }> = {
   user: { label: "you", cls: "border-white bg-white/5 py-1 text-white [text-shadow:none]", labelCls: "text-white/50" },
-  assistant: { label: "claude", cls: "border-code text-code [text-shadow:0_0_6px_rgb(0_255_65/0.6)]", labelCls: "text-code-dim" },
+  assistant: { label: "claude", cls: "border-code [text-shadow:none]", labelCls: "text-code-dim" },
   tool: { label: "tool", cls: "border-tool text-xs text-code-dim [text-shadow:none]", labelCls: "text-tool-dim" },
   skill: { label: "skill", cls: "border-tool text-xs text-code-dim [text-shadow:none]", labelCls: "text-tool-dim" },
   agent: { label: "agent", cls: "border-tool text-xs text-code-dim [text-shadow:none]", labelCls: "text-tool-dim" },
@@ -446,7 +447,11 @@ export function SessionDetail({
                       {k.label} {time(item.at)}
                     </div>
                     <div className="whitespace-pre-wrap break-words">
-                      <WithTables text={item.text} render={(t) => <Linkified text={t} session={session} />} />
+                      {item.kind === "assistant" ? (
+                        <Markdown text={item.text} render={(t) => <Linkified text={t} session={session} />} />
+                      ) : (
+                        <WithTables text={item.text} render={(t) => <Linkified text={t} session={session} />} />
+                      )}
                     </div>
                   </div>
                   </div>

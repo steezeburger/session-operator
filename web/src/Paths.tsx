@@ -55,7 +55,7 @@ function FilePath({ path, cwd }: { path: string; cwd: string }) {
         if (e.button === 1) void open(e);
       }}
       title={error ?? "open locally"}
-      className={`underline decoration-dotted underline-offset-4 ${error ? "decoration-fail line-through" : "decoration-code-dim hover:decoration-code"}`}
+      className={`file-path underline decoration-dotted underline-offset-4 ${error ? "decoration-fail line-through" : "decoration-code-dim hover:decoration-code"}`}
     >
       {path}
     </a>
