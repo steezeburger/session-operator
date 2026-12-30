@@ -250,6 +250,107 @@ body::after {
 [data-theme="matrix"] .deck-zebra {
   background: rgb(0 59 0 / 0.18);
 }
+/* Claude's messages in a chat (Markdown.tsx): soft, unlit body text, with the structure picked out
+   by brightness and one accent for code and file paths. In Matrix it's all phosphor: greens, and
+   a lime accent, no white or grey. */
+:root {
+  --md-text: #4fc468;
+  --md-strong: #93ffa9;
+  --md-heading: var(--color-code);
+  --md-heading-glow: 0 0 6px rgb(0 255 65 / 0.45);
+  --md-step: var(--color-code);
+  --md-bullet: var(--color-code-dim);
+  --md-code: #c3f53c;
+  --md-code-bg: rgb(120 255 0 / 0.1);
+  --md-line: var(--color-code-dark);
+  --md-next: var(--color-needs);
+}
+[data-theme="hud"] {
+  --md-text: #cfc8b4;
+  --md-strong: #fff;
+  --md-heading: #fff;
+  --md-heading-glow: none;
+  --md-step: #d0a0ff;
+  --md-bullet: #9b78c8;
+  --md-code: #4fe6e6;
+  --md-code-bg: rgb(79 230 230 / 0.1);
+  --md-line: #5a3480;
+}
+.md {
+  color: var(--md-text);
+  line-height: 1.6;
+}
+.md-gap {
+  margin-top: 0.75em;
+}
+.md-heading {
+  margin-top: 0.5em;
+  color: var(--md-heading);
+  text-shadow: var(--md-heading-glow);
+  font-weight: 700;
+  line-height: 1.4;
+}
+.md-heading-big {
+  font-size: 1.12em;
+}
+.md > :first-child > .md-heading {
+  margin-top: 0;
+}
+.md-gap > .md-heading {
+  margin-top: 1.4em;
+}
+.md-bold {
+  color: var(--md-strong);
+  font-weight: 700;
+}
+.md-step {
+  color: var(--md-step);
+  font-weight: 700;
+}
+.md-bullet {
+  color: var(--md-bullet);
+}
+.md-code {
+  padding: 0 0.25em;
+  background: var(--md-code-bg);
+  color: var(--md-code);
+}
+.md a.text-white {
+  color: var(--md-strong);
+}
+[data-theme="matrix"] .md .md-table {
+  --t-head: var(--md-heading);
+  --t-key: var(--md-strong);
+}
+.md .file-path {
+  color: var(--md-code);
+}
+.md-pre {
+  overflow-x: auto;
+  margin-block: 0.4em;
+  padding: 0.5em 0.75em;
+  border: 1px solid var(--md-line);
+  background: var(--md-code-bg);
+  color: var(--md-code);
+  line-height: 1.45;
+  white-space: pre;
+}
+.md-quote {
+  padding-left: 1ch;
+  border-left: 2px solid var(--md-line);
+}
+.md-rule {
+  margin-block: 0.75em;
+  border-color: var(--md-line);
+}
+.md-heading .md-bold {
+  color: inherit;
+}
+.md-next,
+.md-next .md-bold {
+  color: var(--md-next);
+}
+
 /* Markdown tables in Claude's text. A header with a rule under it, roomy cells, every other
    row shaded, the first column brighter since it usually names the row. */
 .md-table {
@@ -290,9 +391,6 @@ body::after {
   background: var(--t-hover);
 }
 .md-table .md-code {
-  padding: 0 3px;
-  background: var(--t-line);
-  color: var(--t-head);
   white-space: nowrap;
 }
 .md-table-toggle {

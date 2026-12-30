@@ -408,7 +408,24 @@ function toolLine(block: { name?: string; input?: Record<string, unknown> }): st
 function clipFeed(text: string, max = FEED_TEXT_MAX): string {
   if (text.length <= max) return text;
   const head = Math.floor(max * 0.3);
-  return `${text.slice(0, head)}\n…\n${text.slice(text.length - (max - head - 3))}`;
+  const tail = text.length - (max - head - 3);
+  // A cut inside a code block closes it before the gap, or opens it again after, so the prose
+  // on either side doesn't turn into code.
+  const before = openFence(text.slice(0, head));
+  const after = openFence(text.slice(0, tail));
+  return `${text.slice(0, head)}${before && `\n${before}`}\n…\n${after && `${after}\n`}${text.slice(tail)}`;
+}
+
+// The fence of a code block still open at the end of `text`, or "".
+function openFence(text: string): string {
+  let open = "";
+  for (const line of text.split("\n")) {
+    const [, mark = "", info = ""] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!mark) continue;
+    if (!open) open = mark[0] === "`" && info.includes("`") ? "" : mark;
+    else if (mark[0] === open[0] && mark.length >= open.length && !info.trim()) open = "";
+  }
+  return open;
 }
 
 // One transcript line as feed items. Same rule as the scan: read fields, never act on them.

@@ -1,7 +1,9 @@
 import { type ReactNode, useState } from "react";
+import { Inline } from "./Markdown.tsx";
 
 type Align = "left" | "center" | "right";
-type Segment = { kind: "text"; text: string } | { kind: "table"; head: string[]; align: Align[]; rows: string[][]; raw: string };
+export type TableSegment = { kind: "table"; head: string[]; align: Align[]; rows: string[][]; raw: string };
+type Segment = { kind: "text"; text: string } | TableSegment;
 
 const ROW_RE = /^\s*\|.*\|\s*$/;
 const SEP_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
@@ -36,7 +38,18 @@ function alignOf(sep: string): Align {
   return "left";
 }
 
-/** Text split into prose and the markdown tables in it: a pipe row, a |---| row, then pipe rows. */
+/** The table starting at line `i`, if one does, and the line after it: a pipe row, a |---| row, then pipe rows. */
+export function tableAt(lines: string[], i: number): { seg: TableSegment; end: number } | null {
+  const line = lines[i]!;
+  const sep = lines[i + 1];
+  if (!ROW_RE.test(line) || sep === undefined || !SEP_RE.test(sep)) return null;
+  const rows: string[][] = [];
+  let end = i + 2;
+  while (end < lines.length && ROW_RE.test(lines[end]!)) rows.push(cells(lines[end++]!));
+  return { seg: { kind: "table", head: cells(line), align: cells(sep).map(alignOf), rows, raw: lines.slice(i, end).join("\n") }, end };
+}
+
+/** Text split into prose and the markdown tables in it. */
 export function splitTables(text: string): Segment[] {
   const lines = text.split("\n");
   const out: Segment[] = [];
@@ -46,45 +59,20 @@ export function splitTables(text: string): Segment[] {
     prose = [];
   };
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const sep = lines[i + 1];
-    if (ROW_RE.test(line) && sep !== undefined && SEP_RE.test(sep)) {
-      const head = cells(line);
-      const align = cells(sep).map(alignOf);
-      const rows: string[][] = [];
-      let j = i + 2;
-      while (j < lines.length && ROW_RE.test(lines[j]!)) rows.push(cells(lines[j++]!));
+    const table = tableAt(lines, i);
+    if (table) {
       // The blank lines around a table become its margin, not extra gaps.
       if (prose.at(-1)?.trim() === "") prose.pop();
       flush();
-      out.push({ kind: "table", head, align, rows, raw: lines.slice(i, j).join("\n") });
-      if (lines[j]?.trim() === "") j++;
-      i = j - 1;
-    } else prose.push(line);
+      out.push(table.seg);
+      i = lines[table.end]?.trim() === "" ? table.end : table.end - 1;
+    } else prose.push(lines[i]!);
   }
   flush();
   return out;
 }
 
-// `code` as a chip and **bold** in a cell; everything else goes through the caller's renderer
-// (links, paths, refs), code included, so a path in backticks still opens.
-function Cell({ text, render }: { text: string; render: (t: string) => ReactNode }) {
-  return (
-    <>
-      {text.split(/`([^`]+)`/g).map((part, i) =>
-        i % 2 ? (
-          <code key={i} className="md-code">
-            {render(part)}
-          </code>
-        ) : (
-          part.split(/\*\*(.+?)\*\*/g).map((p, j) => (j % 2 ? <b key={`${i}-${j}`}>{render(p)}</b> : <span key={`${i}-${j}`}>{render(p)}</span>))
-        ),
-      )}
-    </>
-  );
-}
-
-function Table({ seg, render }: { seg: Extract<Segment, { kind: "table" }>; render: (t: string) => ReactNode }) {
+export function MdTable({ seg, renderCell }: { seg: TableSegment; renderCell: (t: string) => ReactNode }) {
   const [raw, setRaw] = useState(false);
   const width = Math.max(seg.head.length, ...seg.rows.map((r) => r.length));
   const cols = Array.from({ length: width }, (_, i) => i);
@@ -107,7 +95,7 @@ function Table({ seg, render }: { seg: Extract<Segment, { kind: "table" }>; rend
               <tr>
                 {cols.map((c) => (
                   <th key={c} style={{ textAlign: seg.align[c] ?? "left" }}>
-                    <Cell text={seg.head[c] ?? ""} render={render} />
+                    {renderCell(seg.head[c] ?? "")}
                   </th>
                 ))}
               </tr>
@@ -117,7 +105,7 @@ function Table({ seg, render }: { seg: Extract<Segment, { kind: "table" }>; rend
                 <tr key={r}>
                   {cols.map((c) => (
                     <td key={c} style={{ textAlign: seg.align[c] ?? "left" }}>
-                      <Cell text={row[c] ?? ""} render={render} />
+                      {renderCell(row[c] ?? "")}
                     </td>
                   ))}
                 </tr>
@@ -130,13 +118,13 @@ function Table({ seg, render }: { seg: Extract<Segment, { kind: "table" }>; rend
   );
 }
 
-/** Claude's text with its markdown tables drawn as tables. `render` draws everything else. */
+/** Text left as typed, except its markdown tables, drawn as tables. `render` draws everything else. */
 export function WithTables({ text, render }: { text: string; render: (t: string) => ReactNode }) {
   const segs = splitTables(text);
   if (segs.length === 1 && segs[0]!.kind === "text") return <>{render(text)}</>;
   return (
     <>
-      {segs.map((s, i) => (s.kind === "text" ? <span key={i}>{render(s.text)}</span> : <Table key={i} seg={s} render={render} />))}
+      {segs.map((s, i) => (s.kind === "text" ? <span key={i}>{render(s.text)}</span> : <MdTable key={i} seg={s} renderCell={(t) => <Inline text={t} render={render} />} />))}
     </>
   );
 }
